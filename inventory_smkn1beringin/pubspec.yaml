@@ -1,0 +1,26 @@
+name: inventory_smkn1beringin
+
+description: "Sistem manajemen inventaris dan tugas SMKN 1 Beringin."
+
+publish_to: 'none'
+
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  shared_preferences: ^2.5.5
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/logosmk.png

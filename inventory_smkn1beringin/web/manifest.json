@@ -1,0 +1,18 @@
+{
+  "name": "Task & Inventory | SMKN 1 Beringin",
+  "short_name": "Task & Inventory",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#F4F7F5",
+  "theme_color": "#1B5E20",
+  "description": "Sistem manajemen inventaris dan tugas SMKN 1 Beringin.",
+  "orientation": "any",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "school_favicon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/item_model.dart';
 import 'add_item_screen.dart';
@@ -72,7 +73,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   List<String> get availableStatuses {
     if (selectedCategory == 'Barang') {
-      return const ['Semua', 'Pending', 'Tersedia', 'Dipinjam', 'Rusak', 'Habis'];
+      return const ['Semua', 'Tersedia', 'Dipinjam', 'Rusak', 'Habis'];
     }
 
     if (selectedCategory == 'Tugas') {
@@ -245,7 +246,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
   Future<void> _changeStatusDialog(ItemModel item) async {
     final List<String> statusChoices = item.kategori == 'Barang'
-        ? const ['Pending', 'Tersedia', 'Dipinjam', 'Rusak', 'Habis']
+        ? const ['Tersedia', 'Dipinjam', 'Rusak', 'Habis']
         : const ['Pending', 'Proses', 'Selesai'];
 
     String selected = item.status;
@@ -820,7 +821,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
         content: Text(
           'Task & Inventory SMKN 1 Beringin\n\n'
           'Sistem pencatatan inventaris dan tugas dengan hak akses terpisah.\n'
-          'Login sebagai: ${widget.currentUser.username} (${widget.currentUser.role})\n\n'
+          'Login sebagai: ${widget.currentUser.email} (${widget.currentUser.role})\n\n'
           'Admin berwenang mengelola data, mengubah status barang/tugas, dan menghapus data.',
           style: const TextStyle(height: 1.5),
         ),
@@ -843,7 +844,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         content: const Text(
-          'Kamu akan kembali ke halaman login. Data Barang dan Tugas hanya tersedia selama aplikasi terbuka dan akan hilang saat aplikasi ditutup. Data akun tetap tersimpan.',
+          'Kamu akan kembali ke halaman login. Seluruh data tetap tersimpan di penyimpanan.',
         ),
         actions: [
           TextButton(
@@ -985,7 +986,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    widget.currentUser.username,
+                    widget.currentUser.email,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1460,9 +1461,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
 
     final List<Map<String, dynamic>> stats = [
       {
-        'label': 'Menunggu Persetujuan',
-        'value': items.where((item) => item.status == 'Pending').length,
-        'tag': 'Barang dan tugas baru',
+        'label': 'Need Action (Tugas)',
+        'value': _countTaskStatus('Pending'),
+        'tag': 'Menunggu penanganan',
         'icon': Icons.pending_actions_rounded,
         'color': const Color(0xFFDC2626),
         'bgTint': const Color(0xFFFEE2E2),
@@ -2490,7 +2491,7 @@ class RegistrationRequestsScreen extends StatefulWidget {
 class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen> {
   bool _isLoading = true;
   bool _showHistory = false;
-  final Set<String> _processingUsernames = <String>{};
+  final Set<String> _processingEmails = <String>{};
 
   static const Color _green = Color(0xFF1B5E20);
   static const Color _darkGreen = Color(0xFF123A19);
@@ -2505,6 +2506,12 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
           user.approvalStatus == 'Menunggu Konfirmasi')
       .length;
 
+  int get _historyCount => registeredUsers
+      .where((user) =>
+          user.isRegistrationRequest &&
+          user.approvalStatus != 'Menunggu Konfirmasi')
+      .length;
+
   List<UserAccount> get _visibleAccounts {
     final List<UserAccount> accounts = registeredUsers.where((user) {
       if (!user.isRegistrationRequest) return false;
@@ -2512,7 +2519,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
       return user.approvalStatus == 'Menunggu Konfirmasi';
     }).toList();
 
-    accounts.sort((a, b) => a.username.compareTo(b.username));
+    accounts.sort((a, b) => a.email.compareTo(b.email));
     return accounts;
   }
 
@@ -2550,8 +2557,8 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
         ),
         content: Text(
           accept
-              ? 'Username ${account.username} akan diaktifkan dan dapat digunakan untuk login.'
-              : 'Pendaftaran username ${account.username} ditolak. Username ini tetap tercatat dan tidak dapat digunakan untuk mendaftar ulang.',
+              ? 'Akun ${account.email} akan diaktifkan dan dapat digunakan untuk login.'
+              : 'Akun ${account.email} tidak akan dapat digunakan untuk login. Pengguna masih bisa mengajukan ulang.',
           style: const TextStyle(height: 1.45),
         ),
         actions: [
@@ -2575,11 +2582,11 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
     if (confirmed != true || !mounted) return;
 
     final int index = registeredUsers.indexWhere(
-      (user) => user.username.toLowerCase() == account.username.toLowerCase(),
+      (user) => user.email.toLowerCase() == account.email.toLowerCase(),
     );
     if (index < 0) return;
 
-    setState(() => _processingUsernames.add(account.username));
+    setState(() => _processingEmails.add(account.email));
     final UserAccount previousAccount = registeredUsers[index];
     registeredUsers[index] = previousAccount.copyWithApprovalStatus(nextStatus);
     final bool saved = await saveRegisteredUsers();
@@ -2588,7 +2595,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
 
     if (!saved) {
       registeredUsers[index] = previousAccount;
-      setState(() => _processingUsernames.remove(account.username));
+      setState(() => _processingEmails.remove(account.email));
       _showMessage(
         'Perubahan gagal disimpan. Silakan coba kembali.',
         isError: true,
@@ -2596,11 +2603,11 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
       return;
     }
 
-    setState(() => _processingUsernames.remove(account.username));
+    setState(() => _processingEmails.remove(account.email));
     _showMessage(
       accept
-          ? 'Pendaftaran ${account.username} berhasil diterima.'
-          : 'Pendaftaran ${account.username} ditolak.',
+          ? 'Pendaftaran ${account.email} berhasil diterima.'
+          : 'Pendaftaran ${account.email} ditolak.',
     );
   }
 
@@ -2656,6 +2663,32 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
 
     final List<UserAccount> accounts = _visibleAccounts;
 
+    final String bannerTitle = _showHistory
+        ? 'Riwayat Keputusan'
+        : 'Pendaftaran Pengguna';
+
+    final String bannerSubtitle = _showHistory
+        ? (_historyCount == 0
+            ? 'Belum ada keputusan pendaftaran yang dicatat.'
+            : '$_historyCount akun pendaftaran tercatat dalam riwayat.')
+        : (_pendingCount == 0
+            ? 'Semua pendaftaran sudah ditinjau.'
+            : '$_pendingCount pendaftaran menunggu keputusan Admin.');
+
+    final int bannerCount = _showHistory ? _historyCount : _pendingCount;
+
+    final String emptyTitle = _showHistory
+        ? 'Belum ada riwayat keputusan'
+        : 'Belum ada pendaftar baru';
+
+    final String emptySubtitle = _showHistory
+        ? 'Pendaftaran yang diterima atau ditolak akan muncul di sini.'
+        : 'Pendaftar baru akan muncul di halaman ini setelah mengirim formulir registrasi.';
+
+    final IconData emptyIcon = _showHistory
+        ? Icons.history_rounded
+        : Icons.mark_email_read_outlined;
+
     return Scaffold(
       backgroundColor: _page,
       appBar: AppBar(
@@ -2699,8 +2732,10 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                           color: Colors.white.withValues(alpha: 0.13),
                           borderRadius: BorderRadius.circular(15),
                         ),
-                        child: const Icon(
-                          Icons.how_to_reg_rounded,
+                        child: Icon(
+                          _showHistory
+                              ? Icons.history_rounded
+                              : Icons.how_to_reg_rounded,
                           color: Colors.white,
                           size: 27,
                         ),
@@ -2710,9 +2745,9 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'Pendaftaran Pengguna',
-                              style: TextStyle(
+                            Text(
+                              bannerTitle,
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 17,
                                 fontWeight: FontWeight.w800,
@@ -2720,9 +2755,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              _pendingCount == 0
-                                  ? 'Semua pendaftaran sudah ditinjau.'
-                                  : '$_pendingCount pendaftaran menunggu keputusan Admin.',
+                              bannerSubtitle,
                               style: TextStyle(
                                 color: Colors.white.withValues(alpha: 0.84),
                                 fontSize: 12,
@@ -2742,7 +2775,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          '$_pendingCount',
+                          '$bannerCount',
                           style: const TextStyle(
                             color: _darkGreen,
                             fontSize: 18,
@@ -2767,11 +2800,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                     _filterChip(
                       label: 'Riwayat Keputusan',
                       selected: _showHistory,
-                      count: registeredUsers
-                          .where((user) =>
-                              user.isRegistrationRequest &&
-                              user.approvalStatus != 'Menunggu Konfirmasi')
-                          .length,
+                      count: _historyCount,
                       onTap: () => setState(() => _showHistory = true),
                     ),
                   ],
@@ -2794,17 +2823,13 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                             children: [
                               const SizedBox(height: 24),
                               Icon(
-                                _showHistory
-                                    ? Icons.history_rounded
-                                    : Icons.mark_email_read_outlined,
+                                emptyIcon,
                                 size: 62,
                                 color: const Color(0xFF9AA99D),
                               ),
                               const SizedBox(height: 14),
                               Text(
-                                _showHistory
-                                    ? 'Belum ada riwayat keputusan'
-                                    : 'Belum ada pendaftar baru',
+                                emptyTitle,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   color: Color(0xFF243629),
@@ -2814,9 +2839,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                _showHistory
-                                    ? 'Pendaftaran yang diterima atau ditolak akan muncul di sini.'
-                                    : 'Pendaftar baru akan muncul di halaman ini setelah mengirim formulir registrasi.',
+                                emptySubtitle,
                                 textAlign: TextAlign.center,
                                 style: const TextStyle(
                                   color: Color(0xFF718075),
@@ -2888,7 +2911,8 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
   Widget _buildAccountCard(UserAccount account) {
     final bool pending = account.approvalStatus == 'Menunggu Konfirmasi';
     final bool accepted = account.approvalStatus == 'Diterima';
-    final bool processing = _processingUsernames.contains(account.username);
+    final bool processing = _processingEmails.contains(account.email);
+
     final Color statusColor = pending
         ? const Color(0xFF9A6700)
         : accepted
@@ -2939,7 +2963,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      account.username,
+                      account.email,
                       style: const TextStyle(
                         color: Color(0xFF1C2B20),
                         fontSize: 14,

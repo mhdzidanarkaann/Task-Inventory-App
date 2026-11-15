@@ -1,34 +1,23 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-// ==========================================
-// MODEL USER ACCOUNT
-// ==========================================
-
+// start model user account
 const String defaultAdminUsername = 'admin1';
 const String defaultUserUsername = 'user1';
-
-// Identifier akun bawaan lama dibersihkan saat membaca data lokal agar
-// kredensial demo sebelumnya tidak tetap aktif setelah perubahan akun.
-const Set<String> _legacyDefaultAccountIdentifiers = {
-  'mhdzidanarkaanofc@gmail.com',
-  'zidanarkaan8@gmail.com',
-};
 
 class UserAccount {
   final String email;
   final String username;
   final String password;
   final String role; // 'Admin' atau 'User'
-  // Akun hasil registrasi wajib menunggu keputusan Admin.
   final String approvalStatus; // 'Menunggu Konfirmasi', 'Diterima', 'Ditolak'
   final bool isRegistrationRequest;
-
-  // Hanya akun Admin bawaan yang mendapat akses konfirmasi pendaftaran.
-  // Penanda ini tidak dimuat dari penyimpanan/JSON akun registrasi.
   final bool canReviewRegistrations;
+
   bool get isDefaultAdmin =>
       canReviewRegistrations &&
       normalizeUsername(username) == defaultAdminUsername &&
@@ -78,8 +67,6 @@ class UserAccount {
         clean == 'aktif') {
       return 'Diterima';
     }
-    // Status eksplisit yang tidak dikenal diperlakukan sebagai menunggu
-    // konfirmasi agar data registrasi yang tidak valid tidak otomatis aktif.
     return 'Menunggu Konfirmasi';
   }
 
@@ -111,14 +98,11 @@ class UserAccount {
     final String storedUsername = normalizeUsername(
       map['username']?.toString(),
     );
-    // Kompatibilitas data lokal versi lama yang belum menyimpan username:
-    // ambil bagian sebelum @ agar akun lama tetap bisa login.
     final String username = storedUsername.isNotEmpty
         ? storedUsername
         : (email.contains('@') ? email.split('@').first : email);
 
-    final bool isRegistrationRequest =
-        map['isRegistrationRequest'] == true;
+    final bool isRegistrationRequest = map['isRegistrationRequest'] == true;
     final bool hasExplicitApprovalStatus =
         map['approvalStatus'] != null || map['status'] != null;
     final String approvalStatus = hasExplicitApprovalStatus
@@ -134,20 +118,17 @@ class UserAccount {
       role: normalizeRole(map['role']?.toString()),
       approvalStatus: approvalStatus,
       isRegistrationRequest: isRegistrationRequest,
-      // Jangan pernah menerima hak konfirmasi dari data yang tersimpan.
     );
   }
 }
+// end model user account
 
-// ==========================================
-// MODEL ITEM (TASK & INVENTORY)
-// ==========================================
-
+// start model item (task & inventory)
 class ItemModel {
   final String id;
   String nama;
   String kategori; // 'Barang' atau 'Tugas'
-  String status; // Pengajuan awal: Pending untuk Barang maupun Tugas; status akhir diatur Admin.
+  String status;
   String keterangan;
   int jumlah;
   String createdBy;
@@ -179,17 +160,14 @@ class ItemModel {
         clean == 'item') {
       return 'Barang';
     }
-    // Nilai kategori yang tidak dikenal dipetakan ke Barang sebagai nilai aman.
     return 'Barang';
   }
 
   static String normalizeStatus(String? rawStatus, String kategori) {
     final String cleanStatus = (rawStatus ?? '').trim();
-
     final String lower = cleanStatus.toLowerCase();
 
     if (kategori == 'Tugas') {
-      // Normalisasi status Bahasa Indonesia dan label dari versi LKPU awal.
       if (lower == 'belum selesai' ||
           lower == 'pending' ||
           lower == 'pending approval' ||
@@ -212,12 +190,6 @@ class ItemModel {
       return 'Pending';
     }
 
-    if (lower == 'pending' ||
-        lower == 'menunggu' ||
-        lower == 'menunggu persetujuan' ||
-        lower == 'pending approval') {
-      return 'Pending';
-    }
     if (lower == 'tersedia' || lower == 'available') return 'Tersedia';
     if (lower == 'dipinjam' || lower == 'borrowed' || lower == 'loaned') {
       return 'Dipinjam';
@@ -246,7 +218,6 @@ class ItemModel {
   }
 
   factory ItemModel.fromMap(Map<String, dynamic> map) {
-    // Nama field Inggris menerima data yang pernah disimpan oleh contoh LKPU.
     final dynamic rawCategory = map['kategori'] ?? map['category'];
     final dynamic rawName = map['nama'] ?? map['title'] ?? map['name'];
     final dynamic rawQuantity = map['jumlah'] ?? map['quantity'] ?? map['count'];
@@ -257,8 +228,6 @@ class ItemModel {
     final String cat = normalizeCategory(rawCategory?.toString());
     final String stat = normalizeStatus(map['status']?.toString(), cat);
 
-    // Pertahankan aturan asli: jumlah Tugas boleh 0, tetapi jumlah Barang
-    // minimal 1. Batasi nilai yang terlalu besar agar tetap konsisten dengan form.
     int parsedJumlah =
         int.tryParse(rawQuantity?.toString() ?? '') ?? (cat == 'Barang' ? 1 : 0);
     if (parsedJumlah < 0) {
@@ -290,19 +259,19 @@ class ItemModel {
     );
   }
 }
+// end model item
 
-// ==========================================
-// PENYIMPANAN AKUN
-// ==========================================
-
+// start penyimpanan akun
 const String _accountsStorageKey = 'task_inventory_accounts_v2';
 
+// start default accounts
 final List<UserAccount> _defaultAccounts = [
   UserAccount(
     email: defaultAdminUsername,
     username: defaultAdminUsername,
     password: 'password',
     role: 'Admin',
+    approvalStatus: 'Diterima',
     canReviewRegistrations: true,
   ),
   UserAccount(
@@ -310,81 +279,135 @@ final List<UserAccount> _defaultAccounts = [
     username: defaultUserUsername,
     password: 'password',
     role: 'User',
+    approvalStatus: 'Diterima',
+  ),
+  UserAccount(
+    email: 'aaindra@gmail.com',
+    username: 'aaindra',
+    password: '123456',
+    role: 'User',
+    approvalStatus: 'Diterima',
+    isRegistrationRequest: true,
+  ),
+  UserAccount(
+    email: 'zidan@gmail.com',
+    username: 'zidan',
+    password: '123456',
+    role: 'User',
+    approvalStatus: 'Diterima',
+    isRegistrationRequest: true,
   ),
 ];
+// end default accounts
 
-List<UserAccount> registeredUsers = List<UserAccount>.from(_defaultAccounts);
+// start registered accounts
+final List<UserAccount> _registeredAccounts = [
+];
+// end registered accounts
+
+List<UserAccount> registeredUsers = [
+  ..._defaultAccounts,
+  ..._registeredAccounts,
+];
+
+void _mergeDecodedAccounts(
+  dynamic decoded,
+  Map<String, UserAccount> accountsByEmail,
+) {
+  if (decoded is! List) return;
+
+  for (final dynamic entry in decoded) {
+    if (entry is Map) {
+      final Map<String, dynamic> mapEntry = Map<String, dynamic>.from(entry);
+      final UserAccount user = UserAccount.fromMap(mapEntry);
+
+      if (user.email.isEmpty || user.password.isEmpty) {
+        continue;
+      }
+
+      final String normalizedEmail = UserAccount.normalizeEmail(user.email);
+      if (normalizedEmail == defaultAdminUsername ||
+          normalizedEmail == defaultUserUsername) {
+        continue;
+      }
+
+      final UserAccount? existing = accountsByEmail[normalizedEmail];
+      if (existing != null &&
+          existing.approvalStatus == 'Diterima' &&
+          user.approvalStatus != 'Diterima') {
+        continue;
+      }
+
+      accountsByEmail[normalizedEmail] = user;
+    }
+  }
+}
 
 Future<void> loadRegisteredUsers() async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     final String? rawData = prefs.getString(_accountsStorageKey);
 
-    if (rawData == null || rawData.isEmpty) {
-      registeredUsers = List<UserAccount>.from(_defaultAccounts);
-      await saveRegisteredUsers();
-      return;
-    }
-
-    final dynamic decoded = jsonDecode(rawData);
-    if (decoded is! List) {
-      registeredUsers = List<UserAccount>.from(_defaultAccounts);
-      return;
-    }
-
-    final List<UserAccount> loadedUsers = decoded
-        .whereType<Map<String, dynamic>>()
-        .map(UserAccount.fromMap)
-        .where((user) => user.username.isNotEmpty && user.password.isNotEmpty)
-        .toList();
-
-    // Username menjadi identitas utama akun. Email dari versi lama tetap
-    // dibaca agar akun lama tidak hilang saat aplikasi diperbarui.
-    final Map<String, UserAccount> accountsByUsername = {
-      for (final UserAccount account in _defaultAccounts)
-        UserAccount.normalizeUsername(account.username): account,
+    final Map<String, UserAccount> accountsByEmail = {
+      for (final UserAccount account in [
+        ..._defaultAccounts,
+        ..._registeredAccounts,
+      ])
+        UserAccount.normalizeEmail(account.email): account,
     };
 
-    for (final UserAccount user in loadedUsers) {
-      final String normalizedUsername =
-          UserAccount.normalizeUsername(user.username);
-      final String normalizedEmail = UserAccount.normalizeEmail(user.email);
-      final bool isBuiltInAccount = _defaultAccounts.any(
-            (account) =>
-                UserAccount.normalizeUsername(account.username) ==
-                normalizedUsername,
-          ) ||
-          _legacyDefaultAccountIdentifiers.contains(normalizedEmail);
-      if (isBuiltInAccount || normalizedUsername.isEmpty) continue;
-      accountsByUsername[normalizedUsername] = user;
+    // Muat akun dari penyimpanan lokal perangkat (SharedPreferences)
+    if (rawData != null && rawData.isNotEmpty) {
+      try {
+        _mergeDecodedAccounts(jsonDecode(rawData), accountsByEmail);
+      } catch (_) {}
     }
 
-    registeredUsers = accountsByUsername.values.toList();
+    registeredUsers = accountsByEmail.values.toList();
+    await saveRegisteredUsers();
   } catch (_) {
-    // Akun demo tetap tersedia jika penyimpanan lokal gagal dibaca.
-    registeredUsers = List<UserAccount>.from(_defaultAccounts);
+    registeredUsers = [
+      ..._defaultAccounts,
+      ..._registeredAccounts,
+    ];
   }
 }
 
+// start simpan akun & sync
 Future<bool> saveRegisteredUsers() async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final String rawData = jsonEncode(
-      registeredUsers.map((user) => user.toMap()).toList(),
-    );
-    return await prefs.setString(_accountsStorageKey, rawData);
+    final List rawList = [];
+
+    for (final UserAccount user in registeredUsers) {
+      rawList.add(user.toMap());
+    }
+
+    final String rawData = jsonEncode(rawList);
+    final bool saved = await prefs.setString(_accountsStorageKey, rawData);
+
+    // Kirim otomatis ke file item_model.dart di laptop jika jembatan aktif
+    try {
+      final String encoded = base64Url.encode(utf8.encode(rawData));
+      final int ts = DateTime.now().millisecondsSinceEpoch;
+      final String syncUrl = 'http://127.0.0.1:4545/sync?data=$encoded&t=$ts';
+      NetworkImage(syncUrl).resolve(ImageConfiguration.empty);
+      NetworkAssetBundle(Uri.parse('http://127.0.0.1:4545/')).load('sync?data=$encoded&t=$ts');
+    } catch (_) {}
+
+    return saved;
   } catch (_) {
     return false;
   }
 }
+// end simpan akun & sync
+// end penyimpanan akun
 
+// start penyimpanan data inventaris & tugas
+const String itemsStorageKey = 'task_inventory_items_v2';
+typedef ItemList = List<ItemModel>;
 
- // ==========================================
- // PENYIMPANAN DATA INVENTARIS & TUGAS
- // DATA TAMBAHAN SEMENTARA DI MEMORI
- // ==========================================
-
-List<ItemModel> _getDefaultItems() {
+ItemList _getDefaultItems() {
   return [
     ItemModel(
       id: 'item_init_1',
@@ -407,31 +430,82 @@ List<ItemModel> _getDefaultItems() {
   ];
 }
 
-// Data bawaan selalu tersedia ketika aplikasi baru dijalankan.
-List<ItemModel> _itemsInMemory = _getDefaultItems();
+Future<ItemList> loadItems() async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  final String? rawData = prefs.getString(itemsStorageKey);
 
-// Membuat salinan supaya data yang ditampilkan tidak mengubah
-// objek asli secara tidak sengaja.
-ItemModel _copyItem(ItemModel item) {
-  return ItemModel(
-    id: item.id,
-    nama: item.nama,
-    kategori: item.kategori,
-    status: item.status,
-    keterangan: item.keterangan,
-    jumlah: item.jumlah,
-    createdBy: item.createdBy,
-  );
+  if (rawData == null) {
+    final ItemList defaults = _getDefaultItems();
+    await saveItems(defaults);
+    return defaults;
+  }
+
+  if (rawData.trim() == '[]') {
+    return [];
+  }
+  if (rawData.trim().isEmpty) {
+    throw const FormatException(
+      'Penyimpanan data inventaris kosong/tidak valid.',
+    );
+  }
+
+  final dynamic decoded;
+  try {
+    decoded = jsonDecode(rawData);
+  } catch (_) {
+    throw const FormatException('Data inventaris lokal tidak valid.');
+  }
+  if (decoded is! List || decoded.any((entry) => entry is! Map)) {
+    throw const FormatException(
+      'Format penyimpanan data inventaris tidak valid.',
+    );
+  }
+
+  bool schemaMigrationApplied = false;
+  final ItemList loadedItems = [];
+
+  for (final dynamic entry in decoded) {
+    if (entry is Map) {
+      final Map<String, dynamic> rawItem = Map<String, dynamic>.from(entry);
+      final ItemModel item = ItemModel.fromMap(rawItem);
+
+      final bool needsMigration =
+          !rawItem.containsKey('nama') ||
+          !rawItem.containsKey('kategori') ||
+          !rawItem.containsKey('jumlah') ||
+          !rawItem.containsKey('keterangan') ||
+          rawItem['kategori']?.toString() != item.kategori ||
+          rawItem['status']?.toString() != item.status ||
+          rawItem['jumlah']?.toString() != item.jumlah.toString() ||
+          rawItem['createdBy']?.toString() != item.createdBy;
+
+      if (needsMigration) {
+        schemaMigrationApplied = true;
+      }
+
+      if (item.nama.trim().isNotEmpty) {
+        loadedItems.add(item);
+      }
+    }
+  }
+
+  if (schemaMigrationApplied) {
+    await saveItems(loadedItems);
+  }
+  return loadedItems;
 }
 
-// Membaca data dari list sementara.
-Future<List<ItemModel>> loadItems() async {
-  return _itemsInMemory.map(_copyItem).toList();
+Future<bool> saveItems(ItemList items) async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final List rawList = [];
+    for (final ItemModel item in items) {
+      rawList.add(item.toMap());
+    }
+    final String rawData = jsonEncode(rawList);
+    return await prefs.setString(itemsStorageKey, rawData);
+  } catch (_) {
+    return false;
+  }
 }
-
-// Menyimpan perubahan hanya di memori aplikasi.
-// Tidak disimpan ke SharedPreferences atau database.
-Future<bool> saveItems(List<ItemModel> items) async {
-  _itemsInMemory = items.map(_copyItem).toList();
-  return true;
-}
+// end penyimpanan data inventaris & tugas

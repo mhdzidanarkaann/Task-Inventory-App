@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'models/item_model.dart';
 import 'screens/login_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await loadRegisteredUsers();
   runApp(const MyApp());
 }
 

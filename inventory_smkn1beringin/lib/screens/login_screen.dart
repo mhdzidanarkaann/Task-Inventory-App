@@ -28,6 +28,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _prepareLogin() async {
     await loadRegisteredUsers();
+    await fetchAccountsFromServer();
 
     if (!mounted) {
       return;
@@ -49,20 +50,28 @@ class _LoginScreenState extends State<LoginScreen> {
       _isLoading = true;
     });
 
+    // Ambil akun terbaru dari server laptop jika terhubung
+    await fetchAccountsFromServer();
+
     await Future.delayed(const Duration(milliseconds: 350));
 
     if (!mounted) {
       return;
     }
 
-    final String identifier = UserAccount.normalizeUsername(_identifierController.text);
+    final String identifier = _identifierController.text.trim().toLowerCase();
     final String password = _passwordController.text;
 
-    // Login hanya menggunakan username; pencocokan tidak peka huruf besar/kecil.
+    // Satu kolom login menerima email atau username.
+    // Email cocok dengan alamat lengkap; tanpa tanda @, sistem mencocokkan
+    // username. Akun bawaan tetap memakai alias admin1 dan user1, sedangkan
+    // akun registrasi memakai username internal dari bagian sebelum @.
     UserAccount? matchedUser;
     for (final UserAccount user in registeredUsers) {
-      if (UserAccount.normalizeUsername(user.username) == identifier &&
-          user.password == password) {
+      final bool identifierMatches = identifier.contains('@')
+          ? UserAccount.normalizeEmail(user.email) == identifier
+          : UserAccount.normalizeUsername(user.username) == identifier;
+      if (identifierMatches && user.password == password) {
         matchedUser = user;
         break;
       }
@@ -87,7 +96,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (matchedUser.approvalStatus == 'Ditolak') {
       _showAccountStatusMessage(
-        'Pendaftaran ditolak. Username ini tidak bisa dipakai untuk daftar ulang; gunakan username lain.',
+        'Pendaftaran belum diterima. Silakan hubungi Admin atau ajukan pendaftaran ulang.',
       );
       return;
     }
@@ -117,7 +126,7 @@ class _LoginScreenState extends State<LoginScreen> {
               SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Username atau password salah. Periksa kembali data login.',
+                  'Username/email atau password salah. Periksa kembali data login.',
                 ),
               ),
             ],
@@ -167,6 +176,173 @@ class _LoginScreenState extends State<LoginScreen> {
     if (mounted) {
       await loadRegisteredUsers();
     }
+  }
+
+  Widget _buildServerConfigButton() {
+    return ElevatedButton.icon(
+      onPressed: _showServerConfigDialog,
+      icon: const Icon(Icons.wifi_rounded, color: Colors.white, size: 18),
+      label: const Text(
+        'Server Wi-Fi',
+        style: TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w600,
+          fontSize: 13,
+        ),
+      ),
+      style: ElevatedButton.styleFrom(
+        backgroundColor: Colors.black.withValues(alpha: 0.3),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.35)),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      ),
+    );
+  }
+
+  Future<void> _showServerConfigDialog() async {
+    final currentHost = await getServerHost();
+    final controller = TextEditingController(text: currentHost);
+    bool testing = false;
+    String? testResult;
+    bool isSuccess = false;
+
+    if (!mounted) return;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Row(
+            children: [
+              Icon(Icons.wifi_rounded, color: Color(0xFF1B5E20)),
+              SizedBox(width: 10),
+              Text('Pengaturan Server Wi-Fi', style: TextStyle(fontSize: 18)),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Masukkan alamat IP laptop yang menjalankan server (contoh: 192.168.1.15:4545):',
+                  style: TextStyle(fontSize: 13, color: Colors.black87),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: controller,
+                  decoration: InputDecoration(
+                    labelText: 'Alamat Server & Port',
+                    hintText: 'Contoh: 192.168.1.15:4545',
+                    prefixIcon: const Icon(Icons.dns_rounded),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    helperText: 'Laptop (Chrome): 127.0.0.1:4545\nHP: Masukkan IP Wi-Fi laptop',
+                  ),
+                ),
+                if (testing)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                if (testResult != null)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(top: 12),
+                    decoration: BoxDecoration(
+                      color: isSuccess ? Colors.green.shade50 : Colors.red.shade50,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: isSuccess ? Colors.green.shade300 : Colors.red.shade300,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isSuccess
+                              ? Icons.check_circle_rounded
+                              : Icons.error_outline_rounded,
+                          color: isSuccess
+                              ? Colors.green.shade800
+                              : Colors.red.shade800,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            testResult!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isSuccess
+                                  ? Colors.green.shade900
+                                  : Colors.red.shade900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
+            OutlinedButton(
+              onPressed: testing
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        testing = true;
+                        testResult = null;
+                      });
+                      final error =
+                          await testServerConnectionResult(controller.text);
+                      setDialogState(() {
+                        testing = false;
+                        isSuccess = error == null;
+                        testResult = isSuccess
+                            ? 'Berhasil terhubung ke Server Laptop SMKN 1 Beringin!'
+                            : 'Gagal: $error';
+                      });
+                    },
+              child: const Text('Tes Koneksi'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF1B5E20),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () async {
+                await setServerHost(controller.text);
+                await fetchAccountsFromServer();
+                if (mounted) {
+                  setState(() {});
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Alamat server disimpan & disinkronkan!'),
+                      backgroundColor: Color(0xFF1B5E20),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -222,6 +398,13 @@ class _LoginScreenState extends State<LoginScreen> {
                         : _buildMobileLayout(),
                   ),
                 ),
+              ),
+            ),
+            Positioned(
+              top: 14,
+              right: 14,
+              child: SafeArea(
+                child: _buildServerConfigButton(),
               ),
             ),
           ],
@@ -430,13 +613,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 textInputAction: TextInputAction.next,
                 autofillHints: const [AutofillHints.username],
                 decoration: const InputDecoration(
-                  labelText: 'Username',
-                  hintText: 'Masukkan username',
+                  labelText: 'Username atau Email',
+                  hintText: 'Masukkan username atau email',
                   prefixIcon: Icon(Icons.person_outline_rounded),
                 ),
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
-                    return 'Username wajib diisi.';
+                    return 'Username atau email wajib diisi.';
                   }
                   return null;
                 },
@@ -544,6 +727,16 @@ class _LoginScreenState extends State<LoginScreen> {
                 style: TextButton.styleFrom(
                   foregroundColor: const Color(0xFF1B5E20),
                   minimumSize: const Size(0, 44),
+                ),
+              ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: _showServerConfigDialog,
+                icon: const Icon(Icons.wifi_rounded, size: 18),
+                label: const Text('Pengaturan Server Wi-Fi'),
+                style: TextButton.styleFrom(
+                  foregroundColor: Colors.grey.shade700,
+                  minimumSize: const Size(0, 40),
                 ),
               ),
             ],

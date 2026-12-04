@@ -2536,6 +2536,7 @@ class _RegistrationRequestsScreenState extends State<RegistrationRequestsScreen>
     }
     setState(() => _isLoading = true);
     await loadRegisteredUsers();
+    await fetchAccountsFromServer();
     if (!mounted) return;
     setState(() => _isLoading = false);
   }

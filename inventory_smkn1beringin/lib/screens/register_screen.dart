@@ -11,7 +11,7 @@ class RegisterScreen extends StatefulWidget {
 
 class _RegisterScreenState extends State<RegisterScreen> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-  final TextEditingController _usernameController = TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _confirmPasswordController =
       TextEditingController();
@@ -30,6 +30,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Future<void> _loadAccounts() async {
     await loadRegisteredUsers();
+    await fetchAccountsFromServer();
 
     if (!mounted) {
       return;
@@ -47,29 +48,43 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
 
-    final String cleanUsername =
-        UserAccount.normalizeUsername(_usernameController.text);
+    final String cleanEmail = _emailController.text.trim().toLowerCase();
+    // Username tidak diminta saat registrasi. Field internal model tetap
+    // diisi dari bagian email sebelum @ untuk kompatibilitas tampilan lama.
+    final String internalDisplayName =
+        UserAccount.normalizeUsername(cleanEmail.split('@').first);
     final String cleanPassword = _passwordController.text;
+    // Role yang dipilih disimpan. Semua akun registrasi baru tetap menunggu
+    // keputusan Admin bawaan sebelum bisa login.
 
-    // Username tidak boleh dipakai ulang, termasuk akun yang pernah ditolak.
-    // Riwayat akun disimpan lokal agar aturan ini tetap berlaku setelah aplikasi
-    // ditutup dan dibuka kembali.
-    UserAccount? existingAccount;
-    for (final UserAccount user in registeredUsers) {
-      if (UserAccount.normalizeUsername(user.username) == cleanUsername) {
-        existingAccount = user;
-        break;
-      }
+    final int existingIndex = registeredUsers.indexWhere(
+      (user) => user.email.trim().toLowerCase() == cleanEmail,
+    );
+    final UserAccount? previousAccount =
+        existingIndex >= 0 ? registeredUsers[existingIndex] : null;
+
+    // Karena login menerima username atau email, username internal (bagian
+    // sebelum @) harus unik. Alias akun bawaan admin1/user1 juga dicadangkan.
+    final bool usernameAlreadyUsed = registeredUsers.any(
+      (user) =>
+          UserAccount.normalizeUsername(user.username) == internalDisplayName &&
+          UserAccount.normalizeEmail(user.email) != cleanEmail,
+    );
+    if (usernameAlreadyUsed) {
+      _showMessage(
+        'Bagian awal email tersebut sudah digunakan sebagai username. Gunakan email lain.',
+        isError: true,
+      );
+      return;
     }
-    if (existingAccount != null) {
-      final String message = switch (existingAccount.approvalStatus) {
-        'Ditolak' =>
-          'Username ini pernah ditolak dan tidak bisa digunakan lagi. Silakan pilih username lain.',
-        'Menunggu Konfirmasi' =>
-          'Username ini masih menunggu konfirmasi Admin.',
-        _ => 'Username sudah terdaftar. Silakan gunakan username lain.',
-      };
-      _showMessage(message, isError: true);
+
+    // Hanya tolak jika email tersebut sudah resmi DITERIMA dan aktif
+    if (previousAccount != null &&
+        previousAccount.approvalStatus == 'Diterima') {
+      _showMessage(
+        'Email tersebut sudah terdaftar dan aktif. Silakan langsung login.',
+        isError: true,
+      );
       return;
     }
 
@@ -78,16 +93,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
     });
 
     final UserAccount newUser = UserAccount(
-      // Field email lama diisi username untuk kompatibilitas struktur versi lama.
-      email: cleanUsername,
-      username: cleanUsername,
+      email: cleanEmail,
+      username: internalDisplayName,
       password: cleanPassword,
       role: _selectedRole,
       approvalStatus: 'Menunggu Konfirmasi',
       isRegistrationRequest: true,
     );
 
-    registeredUsers.add(newUser);
+    if (existingIndex >= 0) {
+      registeredUsers[existingIndex] = newUser;
+    } else {
+      registeredUsers.add(newUser);
+    }
     final bool saved = await saveRegisteredUsers();
 
     if (!mounted) {
@@ -95,10 +113,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
 
     if (!saved) {
-      registeredUsers.removeWhere(
-        (user) =>
-            UserAccount.normalizeUsername(user.username) == cleanUsername,
-      );
+      if (previousAccount != null && existingIndex >= 0) {
+        registeredUsers[existingIndex] = previousAccount;
+      } else {
+        registeredUsers.removeWhere((u) => u.email.toLowerCase() == cleanEmail);
+      }
       setState(() {
         _isLoading = false;
       });
@@ -155,7 +174,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   void dispose() {
-    _usernameController.dispose();
+    _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
@@ -225,7 +244,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Buat username dan tunggu persetujuan Admin sebelum login.',
+                              'Ajukan akun Task & Inventory untuk ditinjau oleh Admin.',
                               style: TextStyle(
                                 color: Colors.grey.shade600,
                                 fontSize: 13,
@@ -233,26 +252,37 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             ),
                             const SizedBox(height: 24),
                             TextFormField(
-                              controller: _usernameController,
-                              keyboardType: TextInputType.text,
-                              textCapitalization: TextCapitalization.none,
+                              controller: _emailController,
+                              keyboardType: TextInputType.emailAddress,
                               textInputAction: TextInputAction.next,
-                              autofillHints: const [AutofillHints.username],
                               decoration: const InputDecoration(
-                                labelText: 'Username',
-                                hintText: 'Contoh: siswa01',
-                                prefixIcon: Icon(Icons.person_outline_rounded),
+                                labelText: 'Email',
+                                hintText: 'contoh@sekolah.sch.id',
+                                prefixIcon:
+                                    Icon(Icons.alternate_email_rounded),
                               ),
                               validator: (value) {
-                                final String username = value?.trim() ?? '';
-                                if (username.isEmpty) {
-                                  return 'Username wajib diisi.';
+                                final String email = value?.trim() ?? '';
+                                if (email.isEmpty) {
+                                  return 'Email wajib diisi.';
                                 }
-                                if (!RegExp(r'^[A-Za-z0-9._-]{3,20}$')
-                                    .hasMatch(username)) {
-                                  return 'Username 3–20 karakter (huruf, angka, titik, _ atau -).';
+
+                                final String normalizedEmail = email.toLowerCase();
+
+                                // Deteksi salah ketik umum pada alamat Gmail.
+                                // Format seperti nama@gmail.co lolos regex umum,
+                                // padahal biasanya yang dimaksud nama@gmail.com.
+                                if (normalizedEmail.endsWith('@gmail.co')) {
+                                  return 'Domain Gmail belum lengkap. Periksa apakah seharusnya @gmail.com.';
                                 }
-                                return null;
+
+                                final bool valid = RegExp(
+                                  r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$",
+                                ).hasMatch(email);
+
+                                return valid
+                                    ? null
+                                    : 'Masukkan format email yang valid.';
                               },
                             ),
                             const SizedBox(height: 14),

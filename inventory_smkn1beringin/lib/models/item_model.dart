@@ -262,7 +262,7 @@ class ItemModel {
 // end model item
 
 // start penyimpanan akun
-const String _accountsStorageKey = 'task_inventory_accounts_v2';
+const String _accountsStorageKey = 'task_inventory_accounts_v3';
 
 // start default accounts
 final List<UserAccount> _defaultAccounts = [
@@ -281,27 +281,27 @@ final List<UserAccount> _defaultAccounts = [
     role: 'User',
     approvalStatus: 'Diterima',
   ),
-  UserAccount(
-    email: 'aaindra@gmail.com',
-    username: 'aaindra',
-    password: '123456',
-    role: 'User',
-    approvalStatus: 'Diterima',
-    isRegistrationRequest: true,
-  ),
-  UserAccount(
-    email: 'zidan@gmail.com',
-    username: 'zidan',
-    password: '123456',
-    role: 'User',
-    approvalStatus: 'Diterima',
-    isRegistrationRequest: true,
-  ),
 ];
 // end default accounts
 
 // start registered accounts
 final List<UserAccount> _registeredAccounts = [
+  UserAccount(
+    email: 'zidanarkaan6@gmail.com',
+    username: 'zidanarkaan6',
+    password: 'qwerty2019',
+    role: 'Admin',
+    approvalStatus: 'Menunggu Konfirmasi',
+    isRegistrationRequest: true,
+  ),
+  UserAccount(
+    email: 'mhdzidanarkaann@gmail.com',
+    username: 'mhdzidanarkaann',
+    password: 'qwerty2019',
+    role: 'User',
+    approvalStatus: 'Menunggu Konfirmasi',
+    isRegistrationRequest: true,
+  ),
 ];
 // end registered accounts
 
@@ -343,9 +343,139 @@ void _mergeDecodedAccounts(
   }
 }
 
+// start konfigurasi & sinkronisasi server wifi
+const String _serverHostKey = 'task_inventory_server_host';
+const String defaultServerHost = '127.0.0.1:4545';
+
+Future<String> getServerHost() async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final String? saved = prefs.getString(_serverHostKey);
+    if (saved != null && saved.trim().isNotEmpty) {
+      return saved.trim();
+    }
+  } catch (_) {}
+  return defaultServerHost;
+}
+
+Future<void> setServerHost(String host) async {
+  try {
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    String clean = host.trim().replaceAll('http://', '').replaceAll('https://', '').replaceAll('/', '');
+    if (!clean.contains(':')) {
+      clean = '$clean:4545';
+    }
+    await prefs.setString(_serverHostKey, clean);
+  } catch (_) {}
+}
+
+Future<String?> testServerConnectionResult(String host) async {
+  try {
+    String clean = host.trim().replaceAll('http://', '').replaceAll('https://', '').replaceAll('/', '');
+    if (!clean.contains(':')) {
+      clean = '$clean:4545';
+    }
+    final Uri uri = Uri.parse('http://$clean/');
+    final NetworkAssetBundle bundle = NetworkAssetBundle(uri);
+    final int ts = DateTime.now().millisecondsSinceEpoch;
+    final ByteData data = await bundle
+        .load('api/ping?t=$ts')
+        .timeout(const Duration(seconds: 4));
+    final String respStr = utf8.decode(data.buffer.asUint8List());
+    final dynamic decoded = jsonDecode(respStr);
+    if (decoded is Map && decoded['status'] == 'ok') {
+      return null; // Sukses
+    }
+    return 'Respon server tidak valid ($respStr)';
+  } catch (e) {
+    return e.toString();
+  }
+}
+
+Future<bool> testServerConnection(String host) async {
+  final error = await testServerConnectionResult(host);
+  return error == null;
+}
+
+Future<bool> fetchAccountsFromServer() async {
+  try {
+    final String host = await getServerHost();
+    final Uri uri = Uri.parse('http://$host/');
+    final NetworkAssetBundle bundle = NetworkAssetBundle(uri);
+    final int ts = DateTime.now().millisecondsSinceEpoch;
+    final ByteData data = await bundle
+        .load('api/accounts?t=$ts')
+        .timeout(const Duration(seconds: 4));
+    final String jsonStr = utf8.decode(data.buffer.asUint8List());
+    final dynamic decoded = jsonDecode(jsonStr);
+
+    if (decoded is List) {
+      final Map<String, UserAccount> accountsByEmail = {
+        for (final UserAccount account in [
+          ..._defaultAccounts,
+          ..._registeredAccounts,
+        ])
+          UserAccount.normalizeEmail(account.email): account,
+      };
+
+      _mergeDecodedAccounts(decoded, accountsByEmail);
+      registeredUsers = accountsByEmail.values.toList();
+
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      final List rawList = registeredUsers.map((u) => u.toMap()).toList();
+      await prefs.setString(_accountsStorageKey, jsonEncode(rawList));
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+Future<bool> pushAccountsToServer() async {
+  try {
+    final String host = await getServerHost();
+    final List rawList = registeredUsers.map((u) => u.toMap()).toList();
+    final String rawData = jsonEncode(rawList);
+    final String encoded = base64Url.encode(utf8.encode(rawData));
+    final int ts = DateTime.now().millisecondsSinceEpoch;
+
+    final Uri uri = Uri.parse('http://$host/');
+    final NetworkAssetBundle bundle = NetworkAssetBundle(uri);
+    final ByteData data = await bundle
+        .load('api/sync?data=$encoded&t=$ts')
+        .timeout(const Duration(seconds: 5));
+    final String respStr = utf8.decode(data.buffer.asUint8List());
+    final dynamic decoded = jsonDecode(respStr);
+
+    if (decoded is List) {
+      final Map<String, UserAccount> accountsByEmail = {
+        for (final UserAccount account in [
+          ..._defaultAccounts,
+          ..._registeredAccounts,
+        ])
+          UserAccount.normalizeEmail(account.email): account,
+      };
+      _mergeDecodedAccounts(decoded, accountsByEmail);
+      registeredUsers = accountsByEmail.values.toList();
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        _accountsStorageKey,
+        jsonEncode(registeredUsers.map((u) => u.toMap()).toList()),
+      );
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+// end konfigurasi & sinkronisasi server wifi
+
 Future<void> loadRegisteredUsers() async {
   try {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    // Bersihkan cache lama versi v1 dan v2 agar storage kembali fresh
+    await prefs.remove('task_inventory_accounts_v1');
+    await prefs.remove('task_inventory_accounts_v2');
+
     final String? rawData = prefs.getString(_accountsStorageKey);
 
     final Map<String, UserAccount> accountsByEmail = {
@@ -364,13 +494,15 @@ Future<void> loadRegisteredUsers() async {
     }
 
     registeredUsers = accountsByEmail.values.toList();
-    await saveRegisteredUsers();
   } catch (_) {
     registeredUsers = [
       ..._defaultAccounts,
       ..._registeredAccounts,
     ];
   }
+
+  // Sinkronisasi otomatis dari Server Wi-Fi (background sync)
+  fetchAccountsFromServer().then((_) {});
 }
 
 // start simpan akun & sync
@@ -386,14 +518,8 @@ Future<bool> saveRegisteredUsers() async {
     final String rawData = jsonEncode(rawList);
     final bool saved = await prefs.setString(_accountsStorageKey, rawData);
 
-    // Kirim otomatis ke file item_model.dart di laptop jika jembatan aktif
-    try {
-      final String encoded = base64Url.encode(utf8.encode(rawData));
-      final int ts = DateTime.now().millisecondsSinceEpoch;
-      final String syncUrl = 'http://127.0.0.1:4545/sync?data=$encoded&t=$ts';
-      NetworkImage(syncUrl).resolve(ImageConfiguration.empty);
-      NetworkAssetBundle(Uri.parse('http://127.0.0.1:4545/')).load('sync?data=$encoded&t=$ts');
-    } catch (_) {}
+    // Kirim sinkronisasi ke Server Wi-Fi Laptop
+    await pushAccountsToServer();
 
     return saved;
   } catch (_) {
